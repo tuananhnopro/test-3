@@ -47,12 +47,19 @@ public final class PlacementManager {
     private final PlacementAudit audit;
     private static PlacementManager active;
     private Pending pending;
+    /** Đã ngắm xong ở tick trước, tick này đặt (Sync 2 giai đoạn: ngắm rồi đặt). */
+    private Pending armed;
     private double maxReach = 4.5;
     private boolean aimAfterPlace = true;
 
     /** Lệnh đặt hoãn tới ngay sau gói di chuyển của tick (chế độ Sync). */
     private record Pending(
-        PlacementTarget found, BlockPos targetPos, BlockState expected, BlockHitResult hit, float yaw, float pitch, boolean tempSneak, long tick) {
+        PlacementTarget found, BlockPos targetPos, BlockState expected, BlockHitResult hit, float yaw, float pitch,
+        float aimYaw, float aimPitch, boolean tempSneak, boolean exec, long tick) {
+        /** Khối cần góc facing giả (khác góc ngắm vào điểm click). */
+        boolean override() {
+            return Math.abs(Mth.wrapDegrees(this.yaw - this.aimYaw)) > 0.01F || Math.abs(this.pitch - this.aimPitch) > 0.01F;
+        }
     }
     private final Map<Long, Long> blockedUntil = new HashMap<>();
     private final Map<Long, Long> lastPlaced = new HashMap<>();
@@ -86,6 +93,7 @@ public final class PlacementManager {
         this.redstoneTuner.reset();
         this.audit.clear();
         this.pending = null;
+        this.armed = null;
         RotationGate.clearSnap();
         this.schematicManager.clear();
         this.lastPlacementTick = -1000L;
@@ -115,6 +123,18 @@ public final class PlacementManager {
         if (this.tick % 100L == 0L) {
             this.lastPlaced.values().removeIf(t -> this.tick - t > 100L);
             this.repeats.keySet().retainAll(this.lastPlaced.keySet());
+        }
+
+        if (this.armed != null) {
+            // Tick trước đã ngắm đúng điểm click: tick này đặt (tia nhìn không đổi, như khi bạn tự lia tâm rồi bấm).
+            Pending aimed = this.armed;
+            this.armed = null;
+            if (aimed.tick() == this.tick - 1 && RotationGate.isSync(player)) {
+                RotationGate.snap(aimed.yaw(), aimed.pitch());
+                this.pending = new Pending(aimed.found(), aimed.targetPos(), aimed.expected(), aimed.hit(), aimed.yaw(), aimed.pitch(),
+                    aimed.aimYaw(), aimed.aimPitch(), aimed.tempSneak(), true, this.tick);
+                return;
+            }
         }
 
         if (this.tick - this.lastPlacementTick <= config.tickDelay() + Math.min(20, this.audit.streak() * 2)) {
@@ -219,12 +239,16 @@ public final class PlacementManager {
 
         float yaw = found.yaw();
         float pitch = found.pitch();
+        float aimYaw = yaw;
+        float aimPitch = pitch;
         double reach = Math.min(player.blockInteractionRange(), config.maxReach());
         BlockHitResult hit;
         if (found.lookOverride() && found.hitCursor() != null) {
             // Xoay giả để block ra đúng hướng; tia nhìn thật vẫn phải nhắm trúng điểm đặt.
             Vec3 eyeNow = PlacementUtil.getEyePos(player);
             float[] aimRot = PlacementUtil.calcRotation(eyeNow, found.hitCursor());
+            aimYaw = aimRot[0];
+            aimPitch = aimRot[1];
             hit = PlacementUtil.rayTraceTowards(player, aimRot[0], aimRot[1], reach);
             if (!this.hitsTarget(hit, found)) {
                 this.block(targetPos, 5L);
@@ -247,6 +271,8 @@ public final class PlacementManager {
             float[] rot = PlacementUtil.calcRotation(eye, cursor);
             yaw = rot[0];
             pitch = rot[1];
+            aimYaw = yaw;
+            aimPitch = pitch;
             hit = PlacementUtil.rayTraceTowards(player, yaw, pitch, reach);
             if (!this.hitsTarget(hit, found)) {
                 this.block(targetPos, 5L);
@@ -255,9 +281,9 @@ public final class PlacementManager {
         }
 
         if (RotationGate.isSync(player)) {
-            // Sync: yêu cầu hướng nhìn cho gói di chuyển của tick này, rồi đặt ngay sau gói đó (cùng tick).
-            RotationGate.snap(yaw, pitch);
-            this.pending = new Pending(found, targetPos, expected, hit, yaw, pitch, tempSneak, this.tick);
+            // Sync 2 giai đoạn: tick này chỉ NGẮM (gói di chuyển mang góc nhìn đúng điểm click), tick sau mới đặt.
+            RotationGate.snap(aimYaw, aimPitch);
+            this.pending = new Pending(found, targetPos, expected, hit, yaw, pitch, aimYaw, aimPitch, tempSneak, false, this.tick);
             return Step.NONE;
         }
 
@@ -286,14 +312,25 @@ public final class PlacementManager {
         }
 
         RotationGate.clearSnap();
-        // Gói di chuyển của tick phải mang đúng góc đã chọn (nếu game không gửi gói thì bỏ lượt, tick sau thử lại).
+        if (!pending.exec()) {
+            // Giai đoạn ngắm: gói di chuyển vừa gửi phải mang đúng góc ngắm, rồi giữ lệnh cho tick sau.
+            if (RotationGate.sentExactly(pending.aimYaw(), pending.aimPitch())) {
+                this.armed = pending;
+            }
+
+            return;
+        }
+
+        // Giai đoạn đặt: góc server đang có phải đúng góc cần dùng (ngắm, hoặc facing giả với khối xoay hướng).
         if (!RotationGate.sentExactly(pending.yaw(), pending.pitch())) {
             return;
         }
 
-        // Từ lúc chọn mục tiêu (đầu tick) tới giờ người chơi đã di chuyển 1 lần: kiểm tra lại với vị trí server vừa nhận.
+        // Người chơi đã di chuyển 1 lần từ lúc ngắm: bắn lại tia từ mắt hiện tại theo đúng góc ngắm, để điểm click
+        // luôn nằm trên tia nhìn (Grim kiểm tra tia nhìn có trúng mặt block được click không).
         double reach = Math.min(player.blockInteractionRange(), this.maxReach);
-        if (PlacementUtil.getEyePos(player).distanceTo(pending.hit().getLocation()) > reach + 0.25) {
+        BlockHitResult fresh = PlacementUtil.rayTraceFrom(player, PlacementUtil.getEyePos(player), pending.aimYaw(), pending.aimPitch(), reach);
+        if (!this.hitsTarget(fresh, pending.found())) {
             this.block(pending.targetPos(), 3L);
             return;
         }
@@ -305,27 +342,21 @@ public final class PlacementManager {
 
         // Đối chiếu lần cuối bằng đúng góc server đang có: sai hướng thì không đặt (tốt hơn đặt sai rồi phải phá).
         if (!this.dependencyManager.verify(
-                pending.expected(), pending.targetPos(), pending.hit(), pending.yaw(), pending.pitch(),
+                pending.expected(), pending.targetPos(), fresh, pending.yaw(), pending.pitch(),
                 pending.found().hotbarSlot(), pending.tempSneak() || player.isShiftKeyDown())) {
             this.block(pending.targetPos(), 3L);
             return;
         }
 
         Step step = this.execute(
-            player, pending.found(), pending.targetPos(), pending.expected(), pending.hit(), pending.yaw(), pending.pitch(), pending.tempSneak());
+            player, pending.found(), pending.targetPos(), pending.expected(), fresh, pending.yaw(), pending.pitch(), pending.tempSneak());
         if (step == Step.PLACED) {
             this.lastPlacementTick = this.tick;
         }
 
-        // Đặt xong (cùng tick): quay đầu về đúng điểm đang đặt. Góc facing giả chỉ tồn tại giữa 2 gói, nên server và
-        // người chơi khác chỉ thấy đầu nhìn vào chỗ đặt, không bị kẹt ở hướng của khối.
-        if (!this.aimAfterPlace) {
-            return;
-        }
-
-        float[] aim = PlacementUtil.calcRotation(PlacementUtil.getEyePos(player), pending.hit().getLocation());
-        if (Math.abs(Mth.wrapDegrees(aim[0] - pending.yaw())) > 0.01F || Math.abs(aim[1] - pending.pitch()) > 0.01F) {
-            RotationGate.sendNow(player, aim[0], aim[1]);
+        // Khối xoay giả: đặt xong quay đầu về lại góc ngắm ngay trong tick, để góc facing chỉ tồn tại giữa 2 gói.
+        if (this.aimAfterPlace && pending.override()) {
+            RotationGate.sendNow(player, pending.aimYaw(), pending.aimPitch());
         }
     }
 
