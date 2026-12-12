@@ -1,0 +1,19 @@
+{
+  "required": true,
+  "package": "com.potassium.client.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "easyplace.InvokerBlockItem",
+    "easyplace.AccessorKeyMapping",
+    "easyplace.AccessorMinecraft",
+    "easyplace.AccessorClientInput",
+    "easyplace.MixinConnectionRotation",
+    "easyplace.MixinLocalPlayerRotation",
+    "easyplace.MixinKeyboardInputRotation",
+    "easyplace.MixinClientPacketListenerAudit",
+    "trident.MixinTridentItem"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "id": "potassium",
+  "version": "${version}",
+  "name": "Potassium Client",
+  "description": "Menu Potassium Glass UI + module Easy Place + Trident Util (tách từ Anubis, GPL-3.0).",
+  "authors": ["Potassium", "Easy Place tách từ Anubis (4ldenz)"],
+  "license": "GPL-3.0-only",
+  "environment": "client",
+  "mixins": [
+    { "config": "potassium.mixins.json", "environment": "client" }
+  ],
+  "entrypoints": {
+    "client": ["com.potassium.client.ClientEntry"]
+  },
+  "depends": {
+    "fabricloader": ">=0.16.0",
+    "minecraft": "~1.21.11",
+    "java": ">=21",
+    "fabric-api": "*"
+  },
+  "suggests": {
+    "litematica": "*",
+    "malilib": "*"
+  }
+}
