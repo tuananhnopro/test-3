@@ -39,6 +39,26 @@ public final class RotationGate {
         return mode == RotationMode.SYNC && ServerRotation.canRotate(player);
     }
 
+    /**
+     * Sync: đặt đúng góc này vào gói di chuyển của tick hiện tại (chính xác, không chia bước 25 độ, không làm tròn
+     * theo chuột) - giống Rotations.rotate của Meteor. Lệnh đặt chạy ngay sau gói đó nên server luôn có đúng góc.
+     */
+    public static void snap(float yaw, float pitch) {
+        SpoofedRotation.set(yaw, pitch);
+    }
+
+    public static void clearSnap() {
+        SpoofedRotation.clear();
+    }
+
+    /** Gói di chuyển vừa gửi mang đúng góc này (sai số cực nhỏ). */
+    public static boolean sentExactly(float yaw, float pitch) {
+        Rotation sent = ServerRotation.sent();
+        return sent != null
+            && Math.abs(Mth.wrapDegrees(sent.yaw() - yaw)) <= 0.01F
+            && Math.abs(sent.pitch() - pitch) <= 0.01F;
+    }
+
     /** Yêu cầu hướng nhìn này cho gói di chuyển của tick hiện tại. */
     public static void request(float yaw, float pitch) {
         ServerRotation.request(new Rotation(yaw, pitch));

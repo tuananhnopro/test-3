@@ -8,6 +8,7 @@ import com.potassium.client.feature.easyplace.inventory.InventoryPickResult;
 import com.potassium.client.feature.easyplace.schematic.SchematicManager;
 import com.potassium.client.feature.easyplace.util.BlockStateUtil;
 import com.potassium.client.feature.easyplace.util.PlacementUtil;
+import com.potassium.client.feature.easyplace.util.StateRules;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 import net.minecraft.client.Minecraft;
@@ -45,6 +46,7 @@ public final class PlacementManager {
     private final PlacementAudit audit;
     private static PlacementManager active;
     private Pending pending;
+    private double maxReach = 4.5;
 
     /** Lệnh đặt hoãn tới ngay sau gói di chuyển của tick (chế độ Sync). */
     private record Pending(
@@ -82,6 +84,7 @@ public final class PlacementManager {
         this.redstoneTuner.reset();
         this.audit.clear();
         this.pending = null;
+        RotationGate.clearSnap();
         this.schematicManager.clear();
         this.lastPlacementTick = -1000L;
     }
@@ -90,6 +93,8 @@ public final class PlacementManager {
     public void tick(PlacementConfig config) {
         this.tick++;
         this.pending = null;
+        RotationGate.clearSnap();
+        this.maxReach = config.maxReach();
         RotationGate.setMode(config.rotationMode());
         this.audit.setLogging(config.debugPlacement());
         this.audit.tick(this.tick);
@@ -248,7 +253,7 @@ public final class PlacementManager {
 
         if (RotationGate.isSync(player)) {
             // Sync: yêu cầu hướng nhìn cho gói di chuyển của tick này, rồi đặt ngay sau gói đó (cùng tick).
-            RotationGate.request(yaw, pitch);
+            RotationGate.snap(yaw, pitch);
             this.pending = new Pending(found, targetPos, expected, hit, yaw, pitch, tempSneak, this.tick);
             return Step.NONE;
         }
@@ -277,8 +282,29 @@ public final class PlacementManager {
             return;
         }
 
-        // Chỉ đặt khi server đã biết hướng nhìn này (xoay lớn cần vài tick, mỗi tick xoay tối đa 25 độ).
-        if (!RotationGate.sentMatches(pending.yaw(), pending.pitch())) {
+        RotationGate.clearSnap();
+        // Gói di chuyển của tick phải mang đúng góc đã chọn (nếu game không gửi gói thì bỏ lượt, tick sau thử lại).
+        if (!RotationGate.sentExactly(pending.yaw(), pending.pitch())) {
+            return;
+        }
+
+        // Từ lúc chọn mục tiêu (đầu tick) tới giờ người chơi đã di chuyển 1 lần: kiểm tra lại với vị trí server vừa nhận.
+        double reach = Math.min(player.blockInteractionRange(), this.maxReach);
+        if (PlacementUtil.getEyePos(player).distanceTo(pending.hit().getLocation()) > reach + 0.25) {
+            this.block(pending.targetPos(), 3L);
+            return;
+        }
+
+        BlockState current = this.mc.level.getBlockState(pending.targetPos());
+        if (!current.isAir() && !current.canBeReplaced() && !StateRules.slabHalf(current, pending.expected())) {
+            return;
+        }
+
+        // Đối chiếu lần cuối bằng đúng góc server đang có: sai hướng thì không đặt (tốt hơn đặt sai rồi phải phá).
+        if (!this.dependencyManager.verify(
+                pending.expected(), pending.targetPos(), pending.hit(), pending.yaw(), pending.pitch(),
+                pending.found().hotbarSlot(), pending.tempSneak() || player.isShiftKeyDown())) {
+            this.block(pending.targetPos(), 3L);
             return;
         }
 
