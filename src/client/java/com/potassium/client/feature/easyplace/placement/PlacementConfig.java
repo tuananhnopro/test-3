@@ -21,6 +21,7 @@ public record PlacementConfig(
     boolean debugPlacement,
     RotationMode rotationMode,
     int maxInFlight,
-    double maxReach
+    double maxReach,
+    boolean aimAfterPlace
 ) {
 }

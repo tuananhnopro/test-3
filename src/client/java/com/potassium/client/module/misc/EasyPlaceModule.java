@@ -45,6 +45,8 @@ public class EasyPlaceModule extends Module {
             "Rotation mode", "Sync = camera đứng yên, hướng đi cùng gói di chuyển rồi đặt ngay sau gói đó (như Meteor); Silent = như Sync nhưng đặt ở tick sau; Camera = xoay camera thật như Anubis gốc; Manual = cách cũ", RotationMode.SYNC));
     public final NumberSetting maxInFlight = add(new NumberSetting(
             "Max in flight", "Số lệnh đặt được chờ server xác nhận cùng lúc (1 = lần lượt như Anubis gốc, ít bị từ chối nhất)", 1, 1, 8, 1));
+    public final BoolSetting aimAfterPlace = add(new BoolSetting(
+            "Aim after place", "Sync: sau khi đặt, gửi thêm 1 gói quay đầu về điểm đặt trong cùng tick. Tắt nếu server coi gói thừa là bất thường (ghost block)", true));
     public final NumberSetting reach = add(new NumberSetting(
             "Reach", "Tầm với tối đa khi đặt (block). Thấp hơn mức vanilla 4.5 một chút để server ít từ chối ca sát tầm", 4.0, 3.0, 4.5, 0.1));
     public final BoolSetting placeWater = add(new BoolSetting(
@@ -106,7 +108,8 @@ public class EasyPlaceModule extends Module {
                 debugPlacement.get(),
                 rotationMode.get(),
                 maxInFlight.getInt(),
-                reach.get()));
+                reach.get(),
+                aimAfterPlace.get()));
     }
 
     private static void notify(String text) {

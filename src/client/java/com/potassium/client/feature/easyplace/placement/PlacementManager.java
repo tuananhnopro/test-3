@@ -16,6 +16,7 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.network.protocol.game.ServerboundPlayerInputPacket;
+import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Input;
@@ -47,6 +48,7 @@ public final class PlacementManager {
     private static PlacementManager active;
     private Pending pending;
     private double maxReach = 4.5;
+    private boolean aimAfterPlace = true;
 
     /** Lệnh đặt hoãn tới ngay sau gói di chuyển của tick (chế độ Sync). */
     private record Pending(
@@ -95,6 +97,7 @@ public final class PlacementManager {
         this.pending = null;
         RotationGate.clearSnap();
         this.maxReach = config.maxReach();
+        this.aimAfterPlace = config.aimAfterPlace();
         RotationGate.setMode(config.rotationMode());
         this.audit.setLogging(config.debugPlacement());
         this.audit.tick(this.tick);
@@ -312,6 +315,17 @@ public final class PlacementManager {
             player, pending.found(), pending.targetPos(), pending.expected(), pending.hit(), pending.yaw(), pending.pitch(), pending.tempSneak());
         if (step == Step.PLACED) {
             this.lastPlacementTick = this.tick;
+        }
+
+        // Đặt xong (cùng tick): quay đầu về đúng điểm đang đặt. Góc facing giả chỉ tồn tại giữa 2 gói, nên server và
+        // người chơi khác chỉ thấy đầu nhìn vào chỗ đặt, không bị kẹt ở hướng của khối.
+        if (!this.aimAfterPlace) {
+            return;
+        }
+
+        float[] aim = PlacementUtil.calcRotation(PlacementUtil.getEyePos(player), pending.hit().getLocation());
+        if (Math.abs(Mth.wrapDegrees(aim[0] - pending.yaw())) > 0.01F || Math.abs(aim[1] - pending.pitch()) > 0.01F) {
+            RotationGate.sendNow(player, aim[0], aim[1]);
         }
     }
 

@@ -104,6 +104,19 @@ public final class RotationGate {
         return sentMatches(yaw, pitch);
     }
 
+    /**
+     * Gửi ngay một gói hướng nhìn (cùng vị trí hiện tại). Sync dùng nó sau lệnh đặt để đầu nhân vật quay về
+     * điểm đang đặt trong cùng tick, server/người khác không thấy đầu kẹt ở hướng facing giả.
+     */
+    public static void sendNow(LocalPlayer player, float yaw, float pitch) {
+        player.connection
+            .send(
+                new ServerboundMovePlayerPacket.PosRot(
+                    player.getX(), player.getY(), player.getZ(), yaw, pitch, player.onGround(), player.horizontalCollision
+                )
+            );
+    }
+
     /** Manual: gửi gói hướng giả ngay. Silent: không gửi gì (hướng đã đi cùng gói di chuyển thường). */
     public static void sendManual(LocalPlayer player, float yaw, float pitch) {
         if (!manualActive(player)) {
