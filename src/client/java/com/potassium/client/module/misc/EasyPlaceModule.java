@@ -20,10 +20,8 @@ import net.minecraft.network.chat.Component;
  * Thông báo duy nhất: dòng trên màn hình khi bật/tắt.
  */
 public class EasyPlaceModule extends Module {
-    public final NumberSetting speed = add(new NumberSetting(
-            "Speed", "Số block đặt mỗi tick (cao quá dễ bị anticheat bắt)", 6, 1, 64, 1));
-    public final NumberSetting delay = add(new NumberSetting(
-            "Delay", "Nghỉ giữa các lượt đặt (tick)", 0, 0, 20, 1));
+    public final NumberSetting blocksPerSecond = add(new NumberSetting(
+            "Blocks/second", "Số block đặt mỗi giây (2 = chậm, 10 = nhanh nhất). Mỗi block cần tối thiểu 2 tick (ngắm rồi đặt) nên tối đa 10. Thấp hơn thì đầu giữ ở chỗ vừa đặt lâu hơn", 6, 2, 10, 1));
     public final EnumSetting<InventoryPickSourceMode> source = add(new EnumSetting<>(
             "Source", "Lấy block từ đâu (click trái = tiếp, click phải = lùi)", InventoryPickSourceMode.HOTBAR_ONLY));
     public final BoolSetting hopperFacing = add(new BoolSetting(
@@ -97,8 +95,8 @@ public class EasyPlaceModule extends Module {
                 fovFilter.get(),
                 fovDegrees.get(),
                 source.get(),
-                delay.getInt(),
-                speed.getInt(),
+                Math.max(2, Math.round(20.0F / blocksPerSecond.getInt())) - 1,
+                1,
                 placeWater.get(),
                 placeLava.get(),
                 waterlogBlocks.get(),
