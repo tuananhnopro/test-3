@@ -52,6 +52,13 @@ public final class PlacementManager {
     private Pending current;
     private double maxReach = 4.5;
     private boolean aimAfterPlace = true;
+    private boolean onlyWhenStill = true;
+    private boolean pipeline = true;
+    private boolean freezeMovement = true;
+    private boolean frozen;
+    /** Lệnh đã ngắm xong, sẽ click ở đầu gói di chuyển của tick này (Pipeline). */
+    private Pending firing;
+    private long lastAimTick = -1000L;
     /** Giữ đầu ở điểm vừa đặt thêm một lúc; hết việc mới trả về camera thật. */
     private float holdYaw;
     private float holdPitch;
@@ -117,6 +124,11 @@ public final class PlacementManager {
         RotationGate.clearSnap();
         this.maxReach = config.maxReach();
         this.aimAfterPlace = config.aimAfterPlace();
+        this.onlyWhenStill = config.onlyWhenStill();
+        this.pipeline = config.pipeline();
+        this.freezeMovement = config.freezeMovement();
+        this.firing = null;
+        this.frozen = false;
         RotationGate.setMode(config.rotationMode());
         this.audit.setLogging(config.debugPlacement());
         this.audit.tick(this.tick);
@@ -142,11 +154,25 @@ public final class PlacementManager {
             this.holdUntil = -1L;
         }
 
-        if (sync && this.current != null && this.advanceCurrent(player)) {
-            return;
+        if (sync && this.current != null) {
+            Pending c = this.current;
+            if (this.pipeline && c.exec() && !c.override() && c.tick() + 1 == this.tick) {
+                // Pipeline: click khối này ở đầu gói di chuyển của tick này (góc server đã đúng từ tick trước),
+                // đồng thời chọn khối kế tiếp để gói đó mang luôn góc ngắm của nó.
+                this.firing = c;
+                this.current = null;
+                this.block(c.targetPos(), 3L);
+                this.holdYaw = c.heldYaw();
+                this.holdPitch = c.heldPitch();
+                this.holdUntil = this.tick + HOLD_TICKS;
+            } else if (this.advanceCurrent(player)) {
+                this.frozen = true;
+                return;
+            }
         }
 
         this.planStep(config, player);
+        this.frozen = sync && (this.current != null || this.firing != null);
         // Không có chỗ nào cần đặt ngay: vẫn giữ đầu ở điểm vừa đặt một lúc; hết hạn thì không yêu cầu nữa
         // và ServerRotation tự trả đầu về camera thật.
         if (sync && this.current == null && this.tick <= this.holdUntil) {
@@ -158,7 +184,11 @@ public final class PlacementManager {
         long wait = config.tickDelay() + Math.min(20, this.audit.streak() * 2);
         // Sync cần 2 tick (ngắm rồi đặt) nên bắt đầu ngắm sớm 1 tick để khối đặt đúng nhịp.
         long since = this.tick - this.lastPlacementTick;
-        if (RotationGate.isSync(player) ? since < wait : since <= wait) {
+        if (this.pipeline && RotationGate.isSync(player)) {
+            if (this.tick - this.lastAimTick < wait + 1L) {
+                return;
+            }
+        } else if (RotationGate.isSync(player) ? since < wait : since <= wait) {
             return;
         }
 
@@ -304,6 +334,7 @@ public final class PlacementManager {
         if (RotationGate.isSync(player)) {
             // Sync 2 giai đoạn: tick này chỉ NGẮM (gói di chuyển mang góc nhìn đúng điểm click), tick sau mới đặt.
             RotationGate.requestFlick(aimYaw, aimPitch);
+            this.lastAimTick = this.tick;
             this.current = new Pending(found, targetPos, expected, hit, yaw, pitch, aimYaw, aimPitch, tempSneak, false,
                 this.tick, this.tick, aimYaw, aimPitch);
             return Step.NONE;
@@ -360,8 +391,8 @@ public final class PlacementManager {
 
         RotationGate.clearSnap();
         if (!c.exec()) {
-            // Đang ngắm: khi server đã giữ đúng góc ngắm thì tick sau đặt.
-            if (RotationGate.sentMatches(c.aimYaw(), c.aimPitch())) {
+            // Đang ngắm: khi server đã giữ đúng góc ngắm (và nhân vật đứng yên) thì tick sau đặt.
+            if (RotationGate.sentMatches(c.aimYaw(), c.aimPitch()) && (!this.onlyWhenStill || this.isStill(player))) {
                 Rotation held = ServerRotation.sent();
                 this.current = c.aligned(this.tick, held.yaw(), held.pitch());
             }
@@ -374,6 +405,38 @@ public final class PlacementManager {
         }
 
         this.current = null;
+        this.fire(c, player);
+    }
+
+    /** Pipeline: gọi ngay trước gói di chuyển của tick (mixin sendPosition HEAD). */
+    public static void beforeMovementPacket() {
+        PlacementManager manager = active;
+        if (manager != null && manager.firing != null) {
+            Pending c = manager.firing;
+            manager.firing = null;
+            LocalPlayer player = manager.mc.player;
+            if (player != null && manager.mc.level != null && manager.mc.gameMode != null) {
+                manager.fire(c, player);
+            }
+        }
+    }
+
+    /** Có nên tắt phím di chuyển ở tick này không (đang ngắm/đặt trong Sync). */
+    public static boolean freezeInput() {
+        PlacementManager manager = active;
+        return manager != null && manager.freezeMovement && manager.frozen;
+    }
+
+    private void fire(Pending c, LocalPlayer player) {
+        BlockState now = this.mc.level.getBlockState(c.targetPos());
+        if (!(now.isAir() || now.canBeReplaced() || StateRules.slabHalf(now, c.expected()))) {
+            return;
+        }
+
+        if (this.onlyWhenStill && !this.isStill(player)) {
+            return;
+        }
+
         if (c.override() ? !RotationGate.sentExactly(c.yaw(), c.pitch()) : !RotationGate.sentMatches(c.aimYaw(), c.aimPitch())) {
             return;
         }
@@ -396,7 +459,17 @@ public final class PlacementManager {
             return;
         }
 
+        int ownSlot = player.getInventory().getSelectedSlot();
+        if (ownSlot != c.found().hotbarSlot()) {
+            player.getInventory().setSelectedSlot(c.found().hotbarSlot());
+        }
+
         Step step = this.execute(player, c.found(), c.targetPos(), c.expected(), fresh, useYaw, usePitch, c.tempSneak());
+        if (this.current != null && this.current.found().hotbarSlot() != player.getInventory().getSelectedSlot()) {
+            // Khối kế tiếp (đã chọn trước trong cùng tick) cần ô khác: trả lại.
+            player.getInventory().setSelectedSlot(this.current.found().hotbarSlot());
+        }
+
         if (step == Step.PLACED) {
             this.lastPlacementTick = this.tick;
         }
@@ -410,6 +483,11 @@ public final class PlacementManager {
         this.holdYaw = c.heldYaw();
         this.holdPitch = c.heldPitch();
         this.holdUntil = this.tick + HOLD_TICKS;
+    }
+
+    /** Tick này nhân vật gần như không di chuyển (ghost trong log tập trung ở các tick đang đi). */
+    private boolean isStill(LocalPlayer player) {
+        return player.distanceToSqr(player.xo, player.yo, player.zo) <= 0.02 * 0.02;
     }
 
     private Step execute(

@@ -37,6 +37,7 @@ public abstract class MixinLocalPlayerRotation {
     private void potassium$snapBeforeSend(CallbackInfo ci) {
         LocalPlayer self = (LocalPlayer) (Object) this;
         if (Minecraft.getInstance().player == self) {
+            PlacementManager.beforeMovementPacket();
             SpoofedRotation.begin(self);
         }
     }

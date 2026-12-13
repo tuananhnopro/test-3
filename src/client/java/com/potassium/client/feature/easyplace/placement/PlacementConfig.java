@@ -22,6 +22,9 @@ public record PlacementConfig(
     RotationMode rotationMode,
     int maxInFlight,
     double maxReach,
-    boolean aimAfterPlace
+    boolean aimAfterPlace,
+    boolean onlyWhenStill,
+    boolean pipeline,
+    boolean freezeMovement
 ) {
 }

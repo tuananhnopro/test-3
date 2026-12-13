@@ -21,7 +21,7 @@ import net.minecraft.network.chat.Component;
  */
 public class EasyPlaceModule extends Module {
     public final NumberSetting blocksPerSecond = add(new NumberSetting(
-            "Blocks/second", "Số block đặt mỗi giây (2 = chậm, 10 = nhanh nhất). Mỗi block cần tối thiểu 2 tick (ngắm rồi đặt) nên tối đa 10. Thấp hơn thì đầu giữ ở chỗ vừa đặt lâu hơn", 6, 2, 10, 1));
+            "Blocks/second", "Số block đặt mỗi giây (tối đa 20 = 1 block/tick khi bật Pipeline; không bật Pipeline thì mỗi block cần 2 tick nên tối đa 10)", 6, 2, 20, 1));
     public final EnumSetting<InventoryPickSourceMode> source = add(new EnumSetting<>(
             "Source", "Lấy block từ đâu (click trái = tiếp, click phải = lùi)", InventoryPickSourceMode.HOTBAR_ONLY));
     public final BoolSetting hopperFacing = add(new BoolSetting(
@@ -45,6 +45,12 @@ public class EasyPlaceModule extends Module {
             "Max in flight", "Số lệnh đặt được chờ server xác nhận cùng lúc (1 = lần lượt như Anubis gốc, ít bị từ chối nhất)", 1, 1, 8, 1));
     public final BoolSetting aimAfterPlace = add(new BoolSetting(
             "Aim after place", "Sync: với khối xoay hướng, sau khi đặt gửi thêm 1 gói quay đầu về điểm ngắm trong cùng tick. Tắt nếu server coi gói thừa là bất thường", true));
+    public final BoolSetting onlyWhenStill = add(new BoolSetting(
+            "Only when still", "Sync: chỉ đặt ở tick nhân vật gần như đứng yên (log cho thấy ghost tập trung ở các tick đang di chuyển). Đứng yên một nhịp rồi đặt, không bỏ ô", true));
+    public final BoolSetting pipeline = add(new BoolSetting(
+            "Pipeline", "Sync: click khối hiện tại ở đầu tick bằng góc server đang giữ, gói di chuyển cùng tick đã mang góc ngắm khối kế tiếp => tới 1 khối/tick với khối thường (khối cần đảo facing vẫn 2 tick). Cần Blocks/second > 10 mới thấy nhanh hơn", true));
+    public final BoolSetting freezeMovement = add(new BoolSetting(
+            "Freeze movement", "Sync: tắt phím di chuyển/nhảy trong lúc đang ngắm và đặt (ghost thường xảy ra khi đang di chuyển)", true));
     public final NumberSetting reach = add(new NumberSetting(
             "Reach", "Tầm với tối đa khi đặt (block). Thấp hơn mức vanilla 4.5 một chút để server ít từ chối ca sát tầm", 4.0, 3.0, 4.5, 0.1));
     public final BoolSetting placeWater = add(new BoolSetting(
@@ -95,7 +101,7 @@ public class EasyPlaceModule extends Module {
                 fovFilter.get(),
                 fovDegrees.get(),
                 source.get(),
-                Math.max(2, Math.round(20.0F / blocksPerSecond.getInt())) - 1,
+                Math.max(pipeline.get() ? 1 : 2, Math.round(20.0F / blocksPerSecond.getInt())) - 1,
                 1,
                 placeWater.get(),
                 placeLava.get(),
@@ -107,7 +113,10 @@ public class EasyPlaceModule extends Module {
                 rotationMode.get(),
                 maxInFlight.getInt(),
                 reach.get(),
-                aimAfterPlace.get()));
+                aimAfterPlace.get(),
+                onlyWhenStill.get(),
+                pipeline.get(),
+                freezeMovement.get()));
     }
 
     private static void notify(String text) {
