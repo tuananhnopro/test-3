@@ -271,6 +271,8 @@ public final class ServerRotation {
             return next(player, wanted);
         }
 
+        // speed < 0: "quay ngoắt" - tới đúng hướng trong 1 tick (vẫn làm tròn theo chuột, vẫn bù phím di chuyển).
+        double limit = speed < 0.0F ? 360.0 : 25.0;
         double scale = 1.0;
         if (speed > 0.0F) {
             double stride = Math.min(distance, 0.313 * distance + 1.56 * speed);
@@ -282,11 +284,11 @@ public final class ServerRotation {
         }
 
         double bigger = Math.max(Math.abs(yaw), Math.abs(pitch)) * scale;
-        if (bigger > 25.0) {
-            scale *= 25.0 / bigger;
+        if (bigger > limit) {
+            scale *= limit / bigger;
         }
 
-        long cap = Math.max(1L, (long)Math.floor(25.0 / unit));
+        long cap = Math.max(1L, (long)Math.floor(limit / unit));
         long yawCounts = Mth.clamp(Math.round(yaw * scale / unit), -cap, cap);
         long pitchCounts = Mth.clamp(Math.round(pitch * scale / unit), -cap, cap);
         return new Rotation(base.yaw() + (float)(yawCounts * unit), Mth.clamp(base.pitch() + (float)(pitchCounts * unit), -90.0F, 90.0F));

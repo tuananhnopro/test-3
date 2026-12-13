@@ -11,12 +11,15 @@ import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.PlayerInfo;
+import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.Property;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
 import org.slf4j.Logger;
 
 /**
@@ -52,6 +55,9 @@ public final class PlacementAudit {
         final float pitch;
         BlockState serverState;
         boolean ack;
+        long ackTick = -1L;
+        long updateTick = -1L;
+        String geometry = "";
 
         Entry(BlockPos pos, BlockState expected, long placedTick, long dueTick, boolean override, boolean sneak, Direction face, float yaw, float pitch) {
             this.pos = pos;
@@ -73,6 +79,7 @@ public final class PlacementAudit {
     private final List<BlockPos> failed = new ArrayList<>();
     private int good;
     private int bad;
+    private long nowTick;
 
     public PlacementAudit(Minecraft mc) {
         this.mc = mc;
@@ -117,17 +124,46 @@ public final class PlacementAudit {
     }
 
     public void record(BlockState expected, PlacementTarget found, boolean tempSneak, long tick) {
+        this.record(expected, found, tempSneak, tick, null);
+    }
+
+    public void record(BlockState expected, PlacementTarget found, boolean tempSneak, long tick, BlockHitResult hit) {
         if (this.mc.player == null) {
             return;
         }
 
         long wait = Math.min(MAX_WAIT_TICKS, MIN_WAIT_TICKS + 2L * this.pingTicks());
-        this.pending.put(
-            found.targetPos().asLong(),
-            new Entry(found.targetPos(), expected, tick, tick + wait, found.lookOverride(), tempSneak, found.clickedFace(), found.yaw(), found.pitch()));
+        Entry entry = new Entry(found.targetPos(), expected, tick, tick + wait, found.lookOverride(), tempSneak, found.clickedFace(), found.yaw(), found.pitch());
+        if (this.logging) {
+            entry.geometry = this.describeGeometry(found, hit);
+        }
+
+        this.pending.put(found.targetPos().asLong(), entry);
+    }
+
+    /** Hình học lúc click: khoảng cách mắt tới điểm click, độ lệch điểm click so với tâm khối, tốc độ di chuyển, ping. */
+    private String describeGeometry(PlacementTarget found, BlockHitResult hit) {
+        LocalPlayer player = this.mc.player;
+        Vec3 eye = player.getEyePosition();
+        Vec3 click = hit != null ? hit.getLocation() : found.hitCursor() == null ? null : Vec3.atLowerCornerOf(found.neighborPos()).add(found.hitCursor());
+        if (click == null) {
+            return "";
+        }
+
+        BlockPos neighbor = found.neighborPos();
+        Vec3 center = Vec3.atCenterOf(neighbor);
+        double offset = Math.max(Math.abs(click.x - center.x), Math.max(Math.abs(click.y - center.y), Math.abs(click.z - center.z)));
+        double blockDist = Math.sqrt(new net.minecraft.world.phys.AABB(neighbor).distanceToSqr(eye));
+        double targetDist = Math.sqrt(new net.minecraft.world.phys.AABB(found.targetPos()).distanceToSqr(eye));
+        double moved = Math.sqrt(player.distanceToSqr(player.xo, player.yo, player.zo));
+        return String.format(
+            " | eye=(%.2f,%.2f,%.2f) click=(%.2f,%.2f,%.2f) dEyeClick=%.2f dEyeNeighbor=%.2f dEyeTarget=%.2f clickOffset=%.4f(max 0.5000001) moved=%.3f onGround=%b sneakNow=%b ping=%d",
+            eye.x, eye.y, eye.z, click.x, click.y, click.z, eye.distanceTo(click), blockDist, targetDist, offset, moved,
+            player.onGround(), player.isShiftKeyDown(), this.pingTicks() * 50L);
     }
 
     public void tick(long tick) {
+        this.nowTick = tick;
         if (this.pending.isEmpty() || this.mc.level == null) {
             return;
         }
@@ -149,6 +185,9 @@ public final class PlacementAudit {
             Entry entry = audit.pending.get(pos.asLong());
             if (entry != null) {
                 entry.serverState = state;
+                if (entry.updateTick < 0L) {
+                    entry.updateTick = audit.nowTick;
+                }
             }
         }
     }
@@ -158,6 +197,10 @@ public final class PlacementAudit {
         PlacementAudit audit = instance;
         if (audit != null && audit.mc.isSameThread()) {
             for (Entry entry : audit.pending.values()) {
+                if (!entry.ack) {
+                    entry.ackTick = audit.nowTick;
+                }
+
                 entry.ack = true;
             }
         }
@@ -208,9 +251,12 @@ public final class PlacementAudit {
         }
 
         String line = String.format(
-            "[EasyPlace-audit] %s %s @%d,%d,%d clickFace=%s override=%b sneak=%b rot=(%.1f,%.1f) src=%s wait=%d%s | ok=%d bad=%d",
+            "[EasyPlace-audit] %s %s @%d,%d,%d clickFace=%s override=%b sneak=%b rot=(%.1f,%.1f) src=%s wait=%d ackAfter=%s updateAfter=%s%s | ok=%d bad=%d%s",
             verdict, blockName(entry.expected), entry.pos.getX(), entry.pos.getY(), entry.pos.getZ(), entry.face, entry.override,
-            entry.sneak, entry.yaw, entry.pitch, source, tick - entry.placedTick, detail, this.good, this.bad);
+            entry.sneak, entry.yaw, entry.pitch, source, tick - entry.placedTick,
+            entry.ackTick < 0L ? "none" : String.valueOf(entry.ackTick - entry.placedTick),
+            entry.updateTick < 0L ? "none" : String.valueOf(entry.updateTick - entry.placedTick),
+            detail, this.good, this.bad, entry.geometry);
         LOGGER.info(line);
         if (!fine && this.mc.player != null) {
             this.mc.player.displayClientMessage(Component.literal("§c[EasyPlace] " + verdict + " " + blockName(entry.expected) + detail), false);

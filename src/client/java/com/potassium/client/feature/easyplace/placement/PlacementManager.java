@@ -150,7 +150,7 @@ public final class PlacementManager {
         // Không có chỗ nào cần đặt ngay: vẫn giữ đầu ở điểm vừa đặt một lúc; hết hạn thì không yêu cầu nữa
         // và ServerRotation tự trả đầu về camera thật.
         if (sync && this.current == null && this.tick <= this.holdUntil) {
-            RotationGate.request(this.holdYaw, this.holdPitch);
+            RotationGate.requestFlick(this.holdYaw, this.holdPitch);
         }
     }
 
@@ -303,7 +303,7 @@ public final class PlacementManager {
 
         if (RotationGate.isSync(player)) {
             // Sync 2 giai đoạn: tick này chỉ NGẮM (gói di chuyển mang góc nhìn đúng điểm click), tick sau mới đặt.
-            RotationGate.request(aimYaw, aimPitch);
+            RotationGate.requestFlick(aimYaw, aimPitch);
             this.current = new Pending(found, targetPos, expected, hit, yaw, pitch, aimYaw, aimPitch, tempSneak, false,
                 this.tick, this.tick, aimYaw, aimPitch);
             return Step.NONE;
@@ -343,7 +343,7 @@ public final class PlacementManager {
         }
 
         // Luôn giữ đầu ở điểm ngắm (kể cả tick đặt), ServerRotation lo cho chuyển động khớp góc gửi.
-        RotationGate.request(c.aimYaw(), c.aimPitch());
+        RotationGate.requestFlick(c.aimYaw(), c.aimPitch());
         if (c.exec() && c.override()) {
             RotationGate.snap(c.yaw(), c.pitch());
         }
@@ -449,7 +449,7 @@ public final class PlacementManager {
             player.swing(InteractionHand.MAIN_HAND);
             this.placedCount++;
             this.markPlaced(targetPos);
-            this.audit.record(expected, found, tempSneak, this.tick);
+            this.audit.record(expected, found, tempSneak, this.tick, hit);
             this.schematicManager.invalidate();
             this.inventoryManager.reset();
         } else {

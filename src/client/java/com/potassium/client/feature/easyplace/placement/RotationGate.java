@@ -64,6 +64,11 @@ public final class RotationGate {
         ServerRotation.request(new Rotation(yaw, pitch));
     }
 
+    /** Như request nhưng quay ngoắt tới hướng đó ngay trong 1 tick (không chia bước 25 độ). */
+    public static void requestFlick(float yaw, float pitch) {
+        ServerRotation.request(new Rotation(yaw, pitch), -1.0F);
+    }
+
     /** Server đã biết hướng nhìn này chưa (theo gói di chuyển cuối cùng đã gửi). */
     public static boolean sentMatches(float yaw, float pitch) {
         Rotation sent = ServerRotation.sent();
