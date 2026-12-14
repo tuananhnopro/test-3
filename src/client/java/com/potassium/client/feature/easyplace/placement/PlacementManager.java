@@ -56,6 +56,7 @@ public final class PlacementManager {
     private boolean pipeline = true;
     private boolean freezeMovement = true;
     private boolean frozen;
+    private boolean freezePlaceTickOnly = true;
     /** Lệnh đã ngắm xong, sẽ click ở đầu gói di chuyển của tick này (Pipeline). */
     private Pending firing;
     private long lastAimTick = -1000L;
@@ -127,6 +128,7 @@ public final class PlacementManager {
         this.onlyWhenStill = config.onlyWhenStill();
         this.pipeline = config.pipeline();
         this.freezeMovement = config.freezeMovement();
+        this.freezePlaceTickOnly = config.freezePlaceTickOnly();
         this.firing = null;
         this.frozen = false;
         RotationGate.setMode(config.rotationMode());
@@ -166,13 +168,13 @@ public final class PlacementManager {
                 this.holdPitch = c.heldPitch();
                 this.holdUntil = this.tick + HOLD_TICKS;
             } else if (this.advanceCurrent(player)) {
-                this.frozen = true;
+                this.frozen = !this.freezePlaceTickOnly || this.current != null && this.current.exec();
                 return;
             }
         }
 
         this.planStep(config, player);
-        this.frozen = sync && (this.current != null || this.firing != null);
+        this.frozen = sync && (this.firing != null || this.current != null && (!this.freezePlaceTickOnly || this.current.exec()));
         // Không có chỗ nào cần đặt ngay: vẫn giữ đầu ở điểm vừa đặt một lúc; hết hạn thì không yêu cầu nữa
         // và ServerRotation tự trả đầu về camera thật.
         if (sync && this.current == null && this.tick <= this.holdUntil) {
@@ -205,7 +207,9 @@ public final class PlacementManager {
         float ownPitch = player.getXRot();
         this.spoofSent = false;
         // Chỉ đặt tiếp khi các lệnh trước đã được server trả lời (mặc định lần lượt từng lệnh, như Anubis gốc).
-        int budget = Math.min(Math.max(1, config.placesPerTick()), Math.max(0, config.maxInFlight() - this.audit.inFlight()));
+        // Pipeline: không chờ server ack từng lệnh (ping 350ms = ~7 tick chờ mỗi block); chỉ chặn khi quá nhiều lệnh treo.
+        int inFlightCap = this.pipeline && RotationGate.isSync(player) ? Math.max(config.maxInFlight(), 24) : config.maxInFlight();
+        int budget = Math.min(Math.max(1, config.placesPerTick()), Math.max(0, inFlightCap - this.audit.inFlight()));
         for (int i = 0; i < budget; i++) {
             Step step = this.placeOne(config, world, player);
             if (step == Step.NONE) {
@@ -392,7 +396,7 @@ public final class PlacementManager {
         RotationGate.clearSnap();
         if (!c.exec()) {
             // Đang ngắm: khi server đã giữ đúng góc ngắm (và nhân vật đứng yên) thì tick sau đặt.
-            if (RotationGate.sentMatches(c.aimYaw(), c.aimPitch()) && (!this.onlyWhenStill || this.isStill(player))) {
+            if (RotationGate.sentMatches(c.aimYaw(), c.aimPitch()) && (!this.onlyWhenStill || this.freezePlaceTickOnly || this.isStill(player))) {
                 Rotation held = ServerRotation.sent();
                 this.current = c.aligned(this.tick, held.yaw(), held.pitch());
             }
@@ -487,7 +491,8 @@ public final class PlacementManager {
 
     /** Tick này nhân vật gần như không di chuyển (ghost trong log tập trung ở các tick đang đi). */
     private boolean isStill(LocalPlayer player) {
-        return player.distanceToSqr(player.xo, player.yo, player.zo) <= 0.02 * 0.02;
+        double limit = this.freezePlaceTickOnly && this.freezeMovement ? 0.13 : 0.02;
+        return player.distanceToSqr(player.xo, player.yo, player.zo) <= limit * limit;
     }
 
     private Step execute(

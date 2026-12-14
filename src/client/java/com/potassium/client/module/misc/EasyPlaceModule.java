@@ -21,7 +21,7 @@ import net.minecraft.network.chat.Component;
  */
 public class EasyPlaceModule extends Module {
     public final NumberSetting blocksPerSecond = add(new NumberSetting(
-            "Blocks/second", "Số block đặt mỗi giây (tối đa 20 = 1 block/tick khi bật Pipeline; không bật Pipeline thì mỗi block cần 2 tick nên tối đa 10)", 6, 2, 20, 1));
+            "Blocks/second", "Số block đặt mỗi giây (20 = không nghỉ, 1 block/tick khi bật Pipeline; không bật Pipeline thì mỗi block cần 2 tick nên tối đa 10)", 20, 2, 20, 1));
     public final EnumSetting<InventoryPickSourceMode> source = add(new EnumSetting<>(
             "Source", "Lấy block từ đâu (click trái = tiếp, click phải = lùi)", InventoryPickSourceMode.HOTBAR_ONLY));
     public final BoolSetting hopperFacing = add(new BoolSetting(
@@ -51,6 +51,8 @@ public class EasyPlaceModule extends Module {
             "Pipeline", "Sync: click khối hiện tại ở đầu tick bằng góc server đang giữ, gói di chuyển cùng tick đã mang góc ngắm khối kế tiếp => tới 1 khối/tick với khối thường (khối cần đảo facing vẫn 2 tick). Cần Blocks/second > 10 mới thấy nhanh hơn", true));
     public final BoolSetting freezeMovement = add(new BoolSetting(
             "Freeze movement", "Sync: tắt phím di chuyển/nhảy trong lúc đang ngắm và đặt (ghost thường xảy ra khi đang di chuyển)", true));
+    public final BoolSetting freezePlaceTickOnly = add(new BoolSetting(
+            "Freeze place tick only", "Chỉ tắt phím di chuyển đúng 1 tick đặt (tick ngắm vẫn đi bình thường), đi mượt hơn. Khi bật, Only when still được nới lỏng vì phím đã tắt ở tick đặt", true));
     public final NumberSetting reach = add(new NumberSetting(
             "Reach", "Tầm với tối đa khi đặt (block). Thấp hơn mức vanilla 4.5 một chút để server ít từ chối ca sát tầm", 4.0, 3.0, 4.5, 0.1));
     public final BoolSetting placeWater = add(new BoolSetting(
@@ -116,7 +118,8 @@ public class EasyPlaceModule extends Module {
                 aimAfterPlace.get(),
                 onlyWhenStill.get(),
                 pipeline.get(),
-                freezeMovement.get()));
+                freezeMovement.get(),
+                freezePlaceTickOnly.get()));
     }
 
     private static void notify(String text) {

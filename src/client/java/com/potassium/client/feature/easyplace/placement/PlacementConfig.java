@@ -25,6 +25,7 @@ public record PlacementConfig(
     boolean aimAfterPlace,
     boolean onlyWhenStill,
     boolean pipeline,
-    boolean freezeMovement
+    boolean freezeMovement,
+    boolean freezePlaceTickOnly
 ) {
 }
