@@ -12,7 +12,6 @@ import net.minecraft.client.multiplayer.PlayerInfo;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.BlockPos.MutableBlockPos;
-import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.level.block.ComparatorBlock;
@@ -150,7 +149,6 @@ public final class RedstoneTuner {
         try {
             player.setYRot(rot[0]);
             player.setXRot(rot[1]);
-            RotationGate.sendManual(player, rot[0], rot[1]);
             result = this.mc.gameMode.useItemOn(player, InteractionHand.MAIN_HAND, hit);
         } finally {
             player.setYRot(ownYaw);
@@ -166,14 +164,5 @@ public final class RedstoneTuner {
     private long pingTicks(LocalPlayer player) {
         PlayerInfo info = player.connection.getPlayerInfo(player.getUUID());
         return info == null ? 0L : Math.min(10L, info.getLatency() / 50L);
-    }
-
-    private void sendRotation(LocalPlayer player, float yaw, float pitch) {
-        player.connection
-            .send(
-                new ServerboundMovePlayerPacket.PosRot(
-                    player.getX(), player.getY(), player.getZ(), yaw, pitch, player.onGround(), player.horizontalCollision
-                )
-            );
     }
 }

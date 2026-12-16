@@ -17,7 +17,7 @@ CẤU TRÚC THƯ MỤC (src/client/java/com/potassium/client/)
     easyplace/                     Easy Place (tách từ Anubis)
       placement/                     Đặt block, nước/dung nham (WaterPlacer), chỉnh repeater/comparator (RedstoneTuner),
                                      gỡ lỗi đặt block (PlacementAudit, bật bằng setting "Debug placement")
-                                     hướng nhìn: RotationGate (setting "Rotation mode": Sync = đặt ngay sau gói di chuyển cùng tick, Silent = tick sau, Camera = như Anubis gốc, Manual = cũ)
+                                     hướng nhìn: RotationGate (setting "Rotation mode": Sync = ngắm rồi đặt ngay sau gói di chuyển, Silent = tick sau; Freeze tick chạy ngầm ở Sync)
       schematic/                     Đọc schematic Litematica
       inventory/                     Chọn/đổi item
       hopper/                        Xử lý hướng hopper

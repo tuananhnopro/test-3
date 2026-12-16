@@ -7,12 +7,8 @@ public enum RotationMode {
      * trong cùng tick (kiểu callback của Rotations trong Meteor và của easyredstone).
      */
     SYNC("Sync (cùng tick)"),
-    /** Xoay camera thật như Anubis gốc: hướng nhìn đi cùng gói di chuyển bình thường, camera của bạn xoay theo. */
-    CAMERA("Camera"),
     /** Camera đứng yên, hướng nhìn đi cùng gói di chuyển bình thường qua ServerRotation (như CrystalMacro). */
-    SILENT("Silent"),
-    /** Cách cũ: tự gửi thêm gói hướng giả trước mỗi lệnh đặt rồi gửi gói trả hướng thật. */
-    MANUAL("Manual (cũ)");
+    SILENT("Silent");
 
     private final String title;
 

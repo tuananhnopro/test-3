@@ -7,31 +7,27 @@ import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.util.Mth;
 
 /**
- * Cổng hướng nhìn cho mọi hành động đặt/click của Easy Place.
- *
- * Chế độ silent (mặc định): hướng nhìn được gửi bằng chính gói di chuyển bình thường của tick
- * (qua ServerRotation, giống CrystalMacro và Rotations của Meteor), và chỉ hành động khi server
- * đã biết hướng đó. Không gửi thêm gói di chuyển nào, nên không bị coi là gói thừa.
- *
- * Chế độ manual (cũ): tự gửi gói hướng giả ngay trước lệnh đặt rồi gửi gói trả hướng thật.
+ * Cổng hướng nhìn cho mọi hành động đặt/click của Easy Place. Có hai chế độ, cả hai đều để camera của bạn đứng yên
+ * và đưa hướng nhìn lên server bằng chính gói di chuyển bình thường của tick (qua ServerRotation, giống
+ * Rotations của Meteor):
+ *  - Sync: tick 1 ngắm đúng điểm click, tick 2 đặt ngay sau gói di chuyển (kèm Freeze tick chạy ngầm).
+ *  - Silent: yêu cầu hướng nhìn, tick sau khi server đã biết hướng đó mới đặt.
+ * Không còn đường dự phòng gửi gói hướng giả: không xoay giả được (elytra, bơi...) thì tạm thời không đặt.
  */
 public final class RotationGate {
     private static final float TOLERANCE = 1.0F;
-    private static final float CAMERA_TOLERANCE = 0.5F;
-    private static final float SMALL_YAW = 45.0F;
-    private static final float SMALL_PITCH = 15.0F;
-    private static RotationMode mode = RotationMode.CAMERA;
+    private static RotationMode mode = RotationMode.SYNC;
 
     private RotationGate() {
     }
 
     public static void setMode(RotationMode value) {
-        mode = value == null ? RotationMode.CAMERA : value;
+        mode = value == null ? RotationMode.SYNC : value;
     }
 
-    /** Có đang dùng đường xoay qua gói di chuyển bình thường không. */
-    public static boolean useSilent(LocalPlayer player) {
-        return (mode == RotationMode.SILENT || mode == RotationMode.SYNC) && ServerRotation.canRotate(player);
+    /** Có xoay giả được ở thời điểm này không (không phải lúc bay elytra, bơi, cưỡi...). */
+    public static boolean canRotate(LocalPlayer player) {
+        return ServerRotation.canRotate(player);
     }
 
     /** Chế độ Sync đang hoạt động: lệnh đặt được hoãn tới ngay sau gói di chuyển của tick. */
@@ -77,32 +73,13 @@ public final class RotationGate {
             && Math.abs(sent.pitch() - pitch) <= TOLERANCE;
     }
 
-    /** Chế độ cũ: người gọi phải tự gửi gói hướng giả và gói trả hướng thật. */
-    public static boolean manualActive(LocalPlayer player) {
-        return mode == RotationMode.MANUAL || (mode == RotationMode.SILENT || mode == RotationMode.SYNC) && !ServerRotation.canRotate(player);
-    }
-
     /**
      * Silent: yêu cầu hướng nhìn này và cho biết server đã biết nó chưa (chưa thì tick sau thử lại).
-     * Manual: luôn sẵn sàng.
+     * Cũng dùng cho nước/dung nham và chỉnh repeater/comparator. Không xoay giả được thì không làm gì.
      */
     public static boolean ready(LocalPlayer player, float yaw, float pitch) {
-        if (mode == RotationMode.CAMERA) {
-            // Như Anubis gốc: xoay camera thật tới hướng cần. Xoay nhỏ thì đặt luôn, xoay lớn thì chờ 1 tick
-            // để gói di chuyển mang hướng mới đi trước lệnh đặt.
-            float deltaYaw = Mth.wrapDegrees(yaw - player.getYRot());
-            float deltaPitch = pitch - player.getXRot();
-            if (Math.abs(deltaYaw) <= CAMERA_TOLERANCE && Math.abs(deltaPitch) <= CAMERA_TOLERANCE) {
-                return true;
-            }
-
-            player.setYRot(player.getYRot() + deltaYaw);
-            player.setXRot(Mth.clamp(pitch, -90.0F, 90.0F));
-            return Math.abs(deltaYaw) <= SMALL_YAW && Math.abs(deltaPitch) <= SMALL_PITCH;
-        }
-
-        if (!useSilent(player)) {
-            return true;
+        if (!canRotate(player)) {
+            return false;
         }
 
         request(yaw, pitch);
@@ -114,20 +91,6 @@ public final class RotationGate {
      * điểm đang đặt trong cùng tick, server/người khác không thấy đầu kẹt ở hướng facing giả.
      */
     public static void sendNow(LocalPlayer player, float yaw, float pitch) {
-        player.connection
-            .send(
-                new ServerboundMovePlayerPacket.PosRot(
-                    player.getX(), player.getY(), player.getZ(), yaw, pitch, player.onGround(), player.horizontalCollision
-                )
-            );
-    }
-
-    /** Manual: gửi gói hướng giả ngay. Silent: không gửi gì (hướng đã đi cùng gói di chuyển thường). */
-    public static void sendManual(LocalPlayer player, float yaw, float pitch) {
-        if (!manualActive(player)) {
-            return;
-        }
-
         player.connection
             .send(
                 new ServerboundMovePlayerPacket.PosRot(

@@ -65,6 +65,11 @@ public final class ServerRotation {
         return !player.isFallFlying() && !player.isAutoSpinAttack() && !player.isPassenger() && !player.isSwimming() && player.connection.hasClientLoaded();
     }
 
+    /** Góc camera thật của người chơi (kể cả khi tick này đang bị đổi tạm sang góc gửi server). */
+    public static float[] camera(LocalPlayer player) {
+        return swapped ? new float[]{ownYaw, ownPitch} : new float[]{player.getYRot(), player.getXRot()};
+    }
+
     public static Rotation next(LocalPlayer player, Rotation wanted) {
         Rotation base = server != null ? server : new Rotation(player.getYRot(), player.getXRot());
         double k = RotationUtils.mouseScale(Minecraft.getInstance(), player);

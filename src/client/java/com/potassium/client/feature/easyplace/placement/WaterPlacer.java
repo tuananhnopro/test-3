@@ -18,7 +18,6 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.BlockPos.MutableBlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
@@ -279,7 +278,6 @@ public final class WaterPlacer {
         try {
             player.setYRot(aim.yaw());
             player.setXRot(aim.pitch());
-            RotationGate.sendManual(player, aim.yaw(), aim.pitch());
             result = this.mc.gameMode.useItem(player, InteractionHand.MAIN_HAND);
         } finally {
             player.setYRot(ownYaw);
@@ -303,14 +301,5 @@ public final class WaterPlacer {
             this.repeats.remove(key);
             this.restUntil.put(key, tick + 6L);
         }
-    }
-
-    private void sendRotation(LocalPlayer player, float yaw, float pitch) {
-        player.connection
-            .send(
-                new ServerboundMovePlayerPacket.PosRot(
-                    player.getX(), player.getY(), player.getZ(), yaw, pitch, player.onGround(), player.horizontalCollision
-                )
-            );
     }
 }

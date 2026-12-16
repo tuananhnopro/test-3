@@ -1,7 +1,7 @@
 package com.potassium.client.mixin.easyplace;
 
 import com.potassium.client.feature.combat.ServerRotation;
-import com.potassium.client.feature.easyplace.placement.PlacementManager;
+import com.potassium.client.feature.easyplace.placement.FreezeTick;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 import net.minecraft.client.Minecraft;
@@ -25,7 +25,7 @@ public abstract class MixinKeyboardInputRotation {
         LocalPlayer player = Minecraft.getInstance().player;
         if (player != null && player.input == input) {
             Input keys = input.keyPresses;
-            if (PlacementManager.freezeInput()) {
+            if (FreezeTick.inputFrozen()) {
                 // Đang ngắm/đặt: tắt phím di chuyển và nhảy (giữ nguyên ngồi/chạy do người chơi), tránh đặt khi đang di chuyển.
                 input.keyPresses = new Input(false, false, false, false, false, keys.shift(), false);
                 ((AccessorClientInput) input).potassium$setMoveVector(Vec2.ZERO);

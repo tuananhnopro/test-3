@@ -16,7 +16,7 @@ import net.fabricmc.api.Environment;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
-import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
+import net.minecraft.core.Direction;
 import net.minecraft.network.protocol.game.ServerboundPlayerInputPacket;
 import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
@@ -51,15 +51,10 @@ public final class PlacementManager {
     /** Lệnh đặt đang xử lý (chế độ Sync): ngắm -> (đã khớp) -> đặt ở tick kế tiếp. */
     private Pending current;
     private double maxReach = 4.5;
-    private boolean aimAfterPlace = true;
-    private boolean onlyWhenStill = true;
-    private boolean pipeline = true;
-    private boolean freezeMovement = true;
-    private boolean frozen;
-    private boolean freezePlaceTickOnly = true;
     /** Lệnh đã ngắm xong, sẽ click ở đầu gói di chuyển của tick này (Pipeline). */
     private Pending firing;
     private long lastAimTick = -1000L;
+    private PlacementConfig lastConfig;
     /** Giữ đầu ở điểm vừa đặt thêm một lúc; hết việc mới trả về camera thật. */
     private float holdYaw;
     private float holdPitch;
@@ -87,7 +82,6 @@ public final class PlacementManager {
     private long tick;
     private long lastPlacementTick = -1000L;
     private long placedCount;
-    private boolean spoofSent;
 
     public PlacementManager(Minecraft mc) {
         this.mc = mc;
@@ -124,13 +118,9 @@ public final class PlacementManager {
         this.tick++;
         RotationGate.clearSnap();
         this.maxReach = config.maxReach();
-        this.aimAfterPlace = config.aimAfterPlace();
-        this.onlyWhenStill = config.onlyWhenStill();
-        this.pipeline = config.pipeline();
-        this.freezeMovement = config.freezeMovement();
-        this.freezePlaceTickOnly = config.freezePlaceTickOnly();
         this.firing = null;
-        this.frozen = false;
+        FreezeTick.set(false);
+        this.lastConfig = config;
         RotationGate.setMode(config.rotationMode());
         this.audit.setLogging(config.debugPlacement());
         this.audit.tick(this.tick);
@@ -158,7 +148,7 @@ public final class PlacementManager {
 
         if (sync && this.current != null) {
             Pending c = this.current;
-            if (this.pipeline && c.exec() && !c.override() && c.tick() + 1 == this.tick) {
+            if (c.exec() && !c.override() && c.tick() + 1 == this.tick) {
                 // Pipeline: click khối này ở đầu gói di chuyển của tick này (góc server đã đúng từ tick trước),
                 // đồng thời chọn khối kế tiếp để gói đó mang luôn góc ngắm của nó.
                 this.firing = c;
@@ -167,14 +157,19 @@ public final class PlacementManager {
                 this.holdYaw = c.heldYaw();
                 this.holdPitch = c.heldPitch();
                 this.holdUntil = this.tick + HOLD_TICKS;
+                // Khối kế tiếp được chọn SAU khi click (xem beforeMovementPacket): lúc đó client đã dự đoán khối vừa đặt,
+                // nên khối tựa vào nó được chọn ngay mà không chờ server.
+                FreezeTick.set(true);
+                RotationGate.requestFlick(c.heldYaw(), c.heldPitch());
+                return;
             } else if (this.advanceCurrent(player)) {
-                this.frozen = !this.freezePlaceTickOnly || this.current != null && this.current.exec();
+                FreezeTick.set(this.current != null && this.current.exec());
                 return;
             }
         }
 
         this.planStep(config, player);
-        this.frozen = sync && (this.firing != null || this.current != null && (!this.freezePlaceTickOnly || this.current.exec()));
+        FreezeTick.set(sync && (this.firing != null || this.current != null && this.current.exec()));
         // Không có chỗ nào cần đặt ngay: vẫn giữ đầu ở điểm vừa đặt một lúc; hết hạn thì không yêu cầu nữa
         // và ServerRotation tự trả đầu về camera thật.
         if (sync && this.current == null && this.tick <= this.holdUntil) {
@@ -183,14 +178,22 @@ public final class PlacementManager {
     }
 
     private void planStep(PlacementConfig config, LocalPlayer player) {
+        this.planStep(config, player, false);
+    }
+
+    private void planStep(PlacementConfig config, LocalPlayer player, boolean blocksOnly) {
+        if (!RotationGate.canRotate(player)) {
+            return;
+        }
+
         long wait = config.tickDelay() + Math.min(20, this.audit.streak() * 2);
         // Sync cần 2 tick (ngắm rồi đặt) nên bắt đầu ngắm sớm 1 tick để khối đặt đúng nhịp.
         long since = this.tick - this.lastPlacementTick;
-        if (this.pipeline && RotationGate.isSync(player)) {
+        if (RotationGate.isSync(player)) {
             if (this.tick - this.lastAimTick < wait + 1L) {
                 return;
             }
-        } else if (RotationGate.isSync(player) ? since < wait : since <= wait) {
+        } else if (since <= wait) {
             return;
         }
 
@@ -203,12 +206,9 @@ public final class PlacementManager {
             return;
         }
 
-        float ownYaw = player.getYRot();
-        float ownPitch = player.getXRot();
-        this.spoofSent = false;
         // Chỉ đặt tiếp khi các lệnh trước đã được server trả lời (mặc định lần lượt từng lệnh, như Anubis gốc).
         // Pipeline: không chờ server ack từng lệnh (ping 350ms = ~7 tick chờ mỗi block); chỉ chặn khi quá nhiều lệnh treo.
-        int inFlightCap = this.pipeline && RotationGate.isSync(player) ? Math.max(config.maxInFlight(), 24) : config.maxInFlight();
+        int inFlightCap = RotationGate.isSync(player) ? Math.max(config.maxInFlight(), 24) : config.maxInFlight();
         int budget = Math.min(Math.max(1, config.placesPerTick()), Math.max(0, inFlightCap - this.audit.inFlight()));
         for (int i = 0; i < budget; i++) {
             Step step = this.placeOne(config, world, player);
@@ -221,25 +221,22 @@ public final class PlacementManager {
             }
         }
 
+        if (blocksOnly) {
+            return;
+        }
+
         // Nước/dung nham theo schematic (xô): đặt nguồn và làm ngập lá/rễ cây, tối đa 1 lần mỗi tick.
         if ((config.placeWater() || config.placeLava() || config.waterlogBlocks())
             && this.waterPlacer.tryPlace(
                 world, player, this.inventoryManager, config.inventoryPickSource(), this.tick,
                 config.placeWater(), config.placeLava(), config.waterlogBlocks())) {
-            this.spoofSent = true;
             this.lastPlacementTick = this.tick;
         }
 
         // Chỉnh tick repeater / chế độ comparator theo schematic (click chuột phải), tối đa 1 lần mỗi tick.
         if ((config.tuneRepeaters() || config.tuneComparators())
             && this.redstoneTuner.tryTune(world, player, this.tick, config.tuneRepeaters(), config.tuneComparators())) {
-            this.spoofSent = true;
             this.lastPlacementTick = this.tick;
-        }
-
-        if (this.spoofSent && RotationGate.manualActive(player)) {
-            // trả góc nhìn thật lên server để server không bị "kẹt" ở góc giả
-            this.sendRotation(player, ownYaw, ownPitch);
         }
     }
 
@@ -299,13 +296,21 @@ public final class PlacementManager {
         double reach = Math.min(player.blockInteractionRange(), config.maxReach());
         BlockHitResult hit;
         if (found.lookOverride() && found.hitCursor() != null) {
-            // Xoay giả để block ra đúng hướng; tia nhìn thật vẫn phải nhắm trúng điểm đặt.
+            // Xoay giả để block ra đúng hướng; tia nhìn thật vẫn phải nhắm trúng điểm đặt (thử tâm rồi các điểm lệch trên mặt).
             Vec3 eyeNow = PlacementUtil.getEyePos(player);
-            float[] aimRot = PlacementUtil.calcRotation(eyeNow, found.hitCursor());
-            aimYaw = aimRot[0];
-            aimPitch = aimRot[1];
-            hit = PlacementUtil.rayTraceTowards(player, aimRot[0], aimRot[1], reach);
-            if (!this.hitsTarget(hit, found)) {
+            hit = null;
+            for (Vec3 cursor : this.probes(found, found.hitCursor())) {
+                float[] aimRot = PlacementUtil.calcRotation(eyeNow, cursor);
+                BlockHitResult candidate = PlacementUtil.rayTraceTowards(player, aimRot[0], aimRot[1], reach);
+                if (this.hitsTarget(candidate, found)) {
+                    aimYaw = aimRot[0];
+                    aimPitch = aimRot[1];
+                    hit = candidate;
+                    break;
+                }
+            }
+
+            if (hit == null) {
                 this.block(targetPos, 5L);
                 return Step.SKIPPED;
             }
@@ -320,16 +325,24 @@ public final class PlacementManager {
                 return Step.SKIPPED;
             }
 
-            Vec3 cursor = found.hitCursor() != null
+            Vec3 baseCursor = found.hitCursor() != null
                 ? found.hitCursor()
                 : PlacementUtil.faceCenterCursor(found.neighborPos(), found.clickedFace());
-            float[] rot = PlacementUtil.calcRotation(eye, cursor);
-            yaw = rot[0];
-            pitch = rot[1];
-            aimYaw = yaw;
-            aimPitch = pitch;
-            hit = PlacementUtil.rayTraceTowards(player, yaw, pitch, reach);
-            if (!this.hitsTarget(hit, found)) {
+            hit = null;
+            for (Vec3 cursor : this.probes(found, baseCursor)) {
+                float[] rot = PlacementUtil.calcRotation(eye, cursor);
+                BlockHitResult candidate = PlacementUtil.rayTraceTowards(player, rot[0], rot[1], reach);
+                if (this.hitsTarget(candidate, found)) {
+                    yaw = rot[0];
+                    pitch = rot[1];
+                    aimYaw = yaw;
+                    aimPitch = pitch;
+                    hit = candidate;
+                    break;
+                }
+            }
+
+            if (hit == null) {
                 this.block(targetPos, 5L);
                 return Step.SKIPPED;
             }
@@ -396,7 +409,7 @@ public final class PlacementManager {
         RotationGate.clearSnap();
         if (!c.exec()) {
             // Đang ngắm: khi server đã giữ đúng góc ngắm (và nhân vật đứng yên) thì tick sau đặt.
-            if (RotationGate.sentMatches(c.aimYaw(), c.aimPitch()) && (!this.onlyWhenStill || this.freezePlaceTickOnly || this.isStill(player))) {
+            if (RotationGate.sentMatches(c.aimYaw(), c.aimPitch())) {
                 Rotation held = ServerRotation.sent();
                 this.current = c.aligned(this.tick, held.yaw(), held.pitch());
             }
@@ -421,14 +434,38 @@ public final class PlacementManager {
             LocalPlayer player = manager.mc.player;
             if (player != null && manager.mc.level != null && manager.mc.gameMode != null) {
                 manager.fire(c, player);
+                manager.planAfterFire(player);
             }
         }
     }
 
-    /** Có nên tắt phím di chuyển ở tick này không (đang ngắm/đặt trong Sync). */
-    public static boolean freezeInput() {
-        PlacementManager manager = active;
-        return manager != null && manager.freezeMovement && manager.frozen;
+    /**
+     * Pipeline: ngay sau khi click khối hiện tại, chọn khối kế tiếp (client đã dự đoán khối vừa đặt nên nó là điểm tựa hợp lệ)
+     * và đặt đúng góc ngắm của nó vào gói di chuyển sắp gửi.
+     */
+    private void planAfterFire(LocalPlayer player) {
+        PlacementConfig config = this.lastConfig;
+        if (config == null || this.current != null || !RotationGate.isSync(player)) {
+            return;
+        }
+
+        // Việc chọn khối dùng góc camera thật (bộ lọc FOV, thứ tự ưu tiên), không phải góc đang đổi tạm của tick.
+        float[] camera = ServerRotation.camera(player);
+        float yaw = player.getYRot();
+        float pitch = player.getXRot();
+        player.setYRot(camera[0]);
+        player.setXRot(camera[1]);
+        try {
+            this.planStep(config, player, true);
+        } finally {
+            player.setYRot(yaw);
+            player.setXRot(pitch);
+        }
+
+        Pending next = this.current;
+        if (next != null && !next.exec()) {
+            RotationGate.snap(next.aimYaw(), next.aimPitch());
+        }
     }
 
     private void fire(Pending c, LocalPlayer player) {
@@ -437,7 +474,7 @@ public final class PlacementManager {
             return;
         }
 
-        if (this.onlyWhenStill && !this.isStill(player)) {
+        if (!FreezeTick.isStill(player)) {
             return;
         }
 
@@ -479,7 +516,7 @@ public final class PlacementManager {
         }
 
         // Khối xoay giả: đặt xong quay về góc đang giữ ngay trong tick, góc facing chỉ tồn tại giữa 2 gói.
-        if (this.aimAfterPlace && c.override()) {
+        if (c.override()) {
             RotationGate.sendNow(player, c.heldYaw(), c.heldPitch());
         }
 
@@ -487,12 +524,6 @@ public final class PlacementManager {
         this.holdYaw = c.heldYaw();
         this.holdPitch = c.heldPitch();
         this.holdUntil = this.tick + HOLD_TICKS;
-    }
-
-    /** Tick này nhân vật gần như không di chuyển (ghost trong log tập trung ở các tick đang đi). */
-    private boolean isStill(LocalPlayer player) {
-        double limit = this.freezePlaceTickOnly && this.freezeMovement ? 0.13 : 0.02;
-        return player.distanceToSqr(player.xo, player.yo, player.zo) <= limit * limit;
     }
 
     private Step execute(
@@ -515,8 +546,6 @@ public final class PlacementManager {
 
             player.setYRot(yaw);
             player.setXRot(pitch);
-            RotationGate.sendManual(player, yaw, pitch);
-            this.spoofSent = true;
             result = this.mc.gameMode.useItemOn(player, InteractionHand.MAIN_HAND, hit);
         } finally {
             player.setYRot(ownYaw);
@@ -542,6 +571,30 @@ public final class PlacementManager {
         return Step.PLACED;
     }
 
+    /** 5 điểm click trên mặt được click: điểm gốc rồi 4 điểm lệch theo 2 trục nằm trong mặt (khối góc khuất vẫn có điểm trúng). */
+    private java.util.List<Vec3> probes(PlacementTarget found, Vec3 base) {
+        Direction face = found.clickedFace();
+        java.util.List<Vec3> list = new java.util.ArrayList<>(5);
+        list.add(base);
+        double o = 0.3;
+        if (face.getAxis() != Direction.Axis.X) {
+            list.add(base.add(o, 0.0, 0.0));
+            list.add(base.add(-o, 0.0, 0.0));
+        }
+
+        if (face.getAxis() != Direction.Axis.Y) {
+            list.add(base.add(0.0, o, 0.0));
+            list.add(base.add(0.0, -o, 0.0));
+        }
+
+        if (face.getAxis() != Direction.Axis.Z) {
+            list.add(base.add(0.0, 0.0, o));
+            list.add(base.add(0.0, 0.0, -o));
+        }
+
+        return list;
+    }
+
     private boolean hitsTarget(BlockHitResult hit, PlacementTarget found) {
         return hit != null
             && hit.getType() == HitResult.Type.BLOCK
@@ -564,14 +617,5 @@ public final class PlacementManager {
 
     private void block(BlockPos pos, long ticks) {
         this.blockedUntil.put(pos.asLong(), this.tick + ticks);
-    }
-
-    private void sendRotation(LocalPlayer player, float yaw, float pitch) {
-        player.connection
-            .send(
-                new ServerboundMovePlayerPacket.PosRot(
-                    player.getX(), player.getY(), player.getZ(), yaw, pitch, player.onGround(), player.horizontalCollision
-                )
-            );
     }
 }

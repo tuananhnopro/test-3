@@ -21,11 +21,6 @@ public record PlacementConfig(
     boolean debugPlacement,
     RotationMode rotationMode,
     int maxInFlight,
-    double maxReach,
-    boolean aimAfterPlace,
-    boolean onlyWhenStill,
-    boolean pipeline,
-    boolean freezeMovement,
-    boolean freezePlaceTickOnly
+    double maxReach
 ) {
 }
