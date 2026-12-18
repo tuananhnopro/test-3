@@ -2,11 +2,13 @@ package com.potassium.client.module;
 
 import com.potassium.client.gui.ModuleCategory;
 import com.potassium.client.module.combat.AnchorMacroModule;
+import com.potassium.client.module.misc.AhSniperModule;
 import com.potassium.client.module.misc.AutoSpruceFarmModule;
 import com.potassium.client.module.combat.AutoTotemModule;
 import com.potassium.client.module.combat.CrystalMacroModule;
 import com.potassium.client.module.misc.EasyPlaceModule;
 import com.potassium.client.module.settings.InterfaceModule;
+import com.potassium.client.module.misc.SpeedMineModule;
 import com.potassium.client.module.misc.TridentUtilModule;
 
 import net.minecraft.client.Minecraft;
@@ -44,6 +46,8 @@ public final class ModuleManager {
         register(new EasyPlaceModule());
         register(new AutoSpruceFarmModule());
         register(new TridentUtilModule());
+        register(new AhSniperModule());
+        register(new SpeedMineModule());
 
         // THÊM MODULE MỚI TẠI ĐÂY, ví dụ:
         // register(new AutoSpruceFarmModule());   // WORLD
